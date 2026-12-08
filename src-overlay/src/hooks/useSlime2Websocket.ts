@@ -89,6 +89,7 @@ export default function useSlime2Websocket() {
 					await waitForWebsocketOpen();
 				} catch {
 					resolve(null);
+					return;
 				}
 				requestMapRef.current.set(requestId, [resolve, reject]);
 				const message = JSON.stringify({
@@ -191,6 +192,11 @@ export default function useSlime2Websocket() {
 		};
 
 		websocket.onclose = () => {
+			// responses to in-flight requests can't arrive anymore, resolve them
+			// with null (same as a request made while closed) so widgets can retry
+			requestMapRef.current.forEach(([resolve]) => resolve(null));
+			requestMapRef.current.clear();
+
 			reconnect();
 		};
 	}, [widgetId]);

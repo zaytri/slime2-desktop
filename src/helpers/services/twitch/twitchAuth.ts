@@ -20,6 +20,14 @@ const twitchAuthAxios = axios.create({
 
 const validationPromises = new Map<string, Promise<Tokens>>();
 
+/** True only if Twitch answered and rejected the token, not on network/server errors. */
+function isTokenRejected(error: unknown) {
+	return (
+		axios.isAxiosError(error) &&
+		(error.response?.status === 400 || error.response?.status === 401)
+	);
+}
+
 function accountScopes(type: Account['type']) {
 	switch (type) {
 		case 'read':
@@ -116,6 +124,9 @@ const twitchAuth = {
 				try {
 					await twitchAuth.validateAccessToken(tokens.accessToken);
 				} catch (error) {
+					// network or Twitch outage, not an invalid token: keep the tokens
+					if (!isTokenRejected(error)) throw error;
+
 					console.debug(
 						`Twitch Access Token for ${accountId} no longer valid! Refreshing...`,
 					);
@@ -134,8 +145,8 @@ const twitchAuth = {
 					} catch (error) {
 						console.error(`Twitch Access Token could not be refreshed!`, error);
 
-						// access token likely revoked, delete the tokens
-						deleteTokens(accountId);
+						// only delete the tokens if Twitch rejected the refresh token
+						if (isTokenRejected(error)) deleteTokens(accountId);
 
 						throw error;
 					}

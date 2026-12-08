@@ -42,7 +42,9 @@ export default function useWidgetRegistration() {
 			);
 
 			await sendWidgetValues(widgetId, settings, values);
-			setRegisteredWidgets(new Set([...registeredWidgets.values(), widgetId]));
+			// functional update: widgets registering at the same time (e.g. several
+			// OBS browser sources loading together) must not overwrite each other
+			setRegisteredWidgets(previous => new Set(previous).add(widgetId));
 		}
 
 		// registration from bot
@@ -77,7 +79,7 @@ export default function useWidgetRegistration() {
 				if (unlisten) unlisten();
 			});
 		};
-	}, [logWidgetEvents, registeredWidgets]);
+	}, [logWidgetEvents]);
 
 	useEffect(() => {
 		registeredWidgets.forEach(widgetId => {
