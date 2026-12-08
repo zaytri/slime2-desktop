@@ -249,13 +249,15 @@ async function widgetAccountsListener(event) {
 
 	Widget.readAccount = newReadAccount;
 
+	// each request is retried independently, so one failing or hanging
+	// request can't stop the others (e.g. badges) from ever loading
 	const [cheermotes, globalBadges, channelBadges, bttvUser, ffzRoom] =
 		await Promise.all([
-			getTwitchCheermotes(),
-			getTwitchGlobalBadges(),
-			getTwitchChannelChatBadges(),
-			getBttvUser(),
-			getFfzRoom(),
+			withRetry(getTwitchCheermotes),
+			withRetry(getTwitchGlobalBadges),
+			withRetry(getTwitchChannelChatBadges),
+			withRetry(getBttvUser),
+			withRetry(getFfzRoom),
 		]);
 
 	// collect bttv emotes into Twitch.thirdPartyEmotes
@@ -789,16 +791,16 @@ function buildBadges(badges) {
 			.get(userBadge.set_id)
 			?.versions.get(userBadge.id);
 
-		const badgeClone = cloneTemplate('badge-template');
+		// unknown badge (e.g. badges not loaded), skip instead of an empty square
+		if (!badgeVersion) return null;
 
-		if (badgeVersion) {
-			badgeClone
-				.querySelector('.badge')
-				.setAttribute('src', badgeVersion.image_url_4x);
-		}
+		const badgeClone = cloneTemplate('badge-template');
+		badgeClone
+			.querySelector('.badge')
+			.setAttribute('src', badgeVersion.image_url_4x);
 
 		return badgeClone;
-	});
+	}).filter(Boolean);
 }
 
 /** @returns {DocumentFragment[]} */
@@ -1023,6 +1025,36 @@ async function getTwitchCheermotes() {
 	return slime2.request('get-twitch-cheermotes', {
 		account_id: Widget.readAccount.id,
 	});
+}
+
+/**
+ * Calls `request`, retrying on error, `null` (socket not ready), or no
+ * response within the timeout. Resolves `null` once attempts run out.
+ */
+async function withRetry(request, attempts = 6, timeoutMs = 10 * 1000) {
+	for (let attempt = 0; attempt < attempts; attempt++) {
+		try {
+			const result = await Promise.race([
+				request(),
+				new Promise((_, reject) =>
+					setTimeout(() => reject('Request timed out'), timeoutMs),
+				),
+			]);
+
+			// null is a valid answer for BTTV/FFZ users without emotes
+			if (result !== null || request === getBttvUser || request === getFfzRoom) {
+				return result;
+			}
+		} catch (error) {
+			console.warn('Slime2 request failed, retrying:', error);
+		}
+
+		await new Promise(resolve =>
+			setTimeout(resolve, Math.min(1000 * 2 ** attempt, 15 * 1000)),
+		);
+	}
+
+	return null;
 }
 
 /**
