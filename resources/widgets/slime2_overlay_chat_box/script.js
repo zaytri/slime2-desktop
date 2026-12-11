@@ -249,14 +249,16 @@ async function widgetAccountsListener(event) {
 
 	Widget.readAccount = newReadAccount;
 
-	const [cheermotes, globalBadges, channelBadges, bttvUser, ffzRoom] =
-		await Promise.all([
+	// allSettled so one failing request doesn't stop the others from loading
+	const [cheermotes, globalBadges, channelBadges, bttvUser, ffzRoom] = (
+		await Promise.allSettled([
 			getTwitchCheermotes(),
 			getTwitchGlobalBadges(),
 			getTwitchChannelChatBadges(),
 			getBttvUser(),
 			getFfzRoom(),
-		]);
+		])
+	).map(result => (result.status === 'fulfilled' ? result.value : null));
 
 	// collect bttv emotes into Twitch.thirdPartyEmotes
 	bttvUser?.emotes?.forEach(emote => {
