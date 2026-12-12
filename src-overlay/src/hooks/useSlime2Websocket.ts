@@ -204,8 +204,8 @@ export default function useSlime2Websocket(
 
 				// every outcome (response, error, close, timeout) cleans up the same way
 				const settle =
-					(finish: (value?: any) => void) =>
-					(value?: any): void => {
+					(finish: (value?: unknown) => void) =>
+					(value?: unknown): void => {
 						clearTimeout(timer);
 						requestMapRef.current.delete(requestId);
 						openWaitersRef.current.delete(send);
