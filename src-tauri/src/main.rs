@@ -13,6 +13,9 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_log::{Target, TargetKind};
 use time::macros::format_description;
 
+use crate::app_settings::AppSettings;
+
+mod app_settings;
 mod commands;
 mod file;
 mod secret;
@@ -39,8 +42,9 @@ fn get_log_file_name() -> String {
 #[derive(Default)]
 struct AppState {
 	secret_entries: Mutex<HashMap<String, Arc<keyring::Entry>>>,
-	accounts: RwLock<HashMap<String, db::account::Account>>,
+	accounts: RwLock<db::accounts::Accounts>,
 	queue: JsonQueue,
+	app_settings: AppSettings,
 }
 
 #[derive(Default)]
@@ -57,6 +61,9 @@ async fn main() {
 		// related to this issue https://github.com/tauri-apps/tauri/issues/10749
 		unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
 	}
+
+	// connect to local db
+	db::establish_connection();
 
 	let connections = server::websocket::WebsocketConnections::default();
 
@@ -198,6 +205,7 @@ async fn main() {
 			}
 
 			let app_handle = app.app_handle().clone();
+			app_handle.state::<AppState>().app_settings.load();
 
 			if let Err(..) = APP_HANDLE.set(app_handle.clone()) {
 				log::error!("Error setting static app handle!");

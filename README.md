@@ -24,4 +24,6 @@ Here is what you need to run the app in development mode:
 
 > When updating built-in widgets in `/resources/widgets`, you will need to close the app and run `npm start` again, since it only sets the `resources` folder upon initialization. Also, the widgets won't auto update, you will need to install a fresh version of the updated widget on a new tile.
 
+> For local SQLite database migrations, install [Diesel CLI](https://diesel.rs/guides/getting-started/#installing-diesel-cli).
+
 > If you're using VS Code, it will auto suggest useful extends from [extensions.json](.vscode/extensions.json) and [settings.json](.vscode/settings.json) in the `.vscode` folder.

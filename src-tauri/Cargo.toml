@@ -18,14 +18,17 @@ tauri = { version = "2.11.5", features = [] }
 
 # added for slime2
 chrono = "0.4.45"
+diesel = { version = "2.4.0", features = ["sqlite", "returning_clauses_for_sqlite_3_35"] }
 font-kit = { version = "0.14.3" }
 futures = "0.3.34"
 junk_file = "0.1.1"
 keyring = "4.1.6"
+libsqlite3-sys = { version = "0.30", features = ["bundled"] } # for diesel
 log = "0.4.33"
 nanoid = "0.5.0"
 notify = "8.2.0"
 notify-debouncer-full = "0.7.0"
+serde_variant = "0.1.3"
 sysinfo = "0.39.6"
 tauri-plugin-clipboard-manager = "2.3.2"
 tauri-plugin-dialog = "2.7.2"
