@@ -258,7 +258,14 @@ async function widgetAccountsListener(event) {
 			getBttvUser(),
 			getFfzRoom(),
 		])
-	).map(result => (result.status === 'fulfilled' ? result.value : null));
+	).map(result => {
+		if (result.status === 'fulfilled') {
+			return result.value;
+		} else {
+			console.error(result.reason);
+			return null;
+		}
+	});
 
 	// collect bttv emotes into Twitch.thirdPartyEmotes
 	bttvUser?.emotes?.forEach(emote => {
@@ -422,11 +429,7 @@ async function handleChatMessage(data, eventDate) {
 	// get user's pronouns and system information
 	const [pronouns, proxiedMessage] = await Promise.all([
 		getPronouns('twitch', chatter_user_id, chatter_user_login),
-		getSystemProxiedMessage(
-			'twitch',
-			chatter_user_id,
-			message.fragments,
-		),
+		getSystemProxiedMessage('twitch', chatter_user_id, message.fragments),
 	]);
 
 	const messageTemplateClone = cloneTemplate('message-template');
@@ -501,13 +504,19 @@ async function handleChatMessage(data, eventDate) {
 			// as long as pluralmind didn't remove it entirely
 			if (pluralmindFragment !== null) {
 				contentElement.append(
-					...fragmentsWithClass(buildMessageFragments(pluralmindFragment), 'fragment-proxied')
+					...fragmentsWithClass(
+						buildMessageFragments(pluralmindFragment),
+						'fragment-proxied',
+					),
 				);
 			}
 
 			// append original fragment
 			contentElement.append(
-				...fragmentsWithClass(buildMessageFragments(fragment), 'fragment-original')
+				...fragmentsWithClass(
+					buildMessageFragments(fragment),
+					'fragment-original',
+				),
 			);
 		} else {
 			contentElement.append(...buildMessageFragments(fragment));
