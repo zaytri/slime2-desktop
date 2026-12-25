@@ -6,9 +6,12 @@ import { deleteTokens, type Account } from '@/helpers/json/accounts';
 import twitchApi, {
 	createEventSubParamsList,
 } from '@/helpers/services/twitch/twitchApi';
-import twitchAuth from '@/helpers/services/twitch/twitchAuth';
+import twitchAuth, {
+	isRejectedTokenError,
+} from '@/helpers/services/twitch/twitchAuth';
 import { sendTwitchEvent } from '@/helpers/widgetMessage';
 import { getEventLogId } from '@@/json/eventsLog';
+import axios from 'axios';
 import { useEffect, useRef } from 'react';
 
 const TWITCH_WEBSOCKET_URL = 'wss://eventsub.wss.twitch.tv/ws';
@@ -20,6 +23,7 @@ export default function useTwitchWebsocket() {
 	const { logEvent } = useEventsLogDispatch();
 
 	const twitchWebsockets = useRef(new Map<string, WebSocket | 'connecting'>());
+	const reconnectDelay = useRef(new Map<string, number>());
 
 	// necessary to get the updated account data within functions
 	const accountsRef = useRef(accounts);
@@ -43,9 +47,33 @@ export default function useTwitchWebsocket() {
 		return widgetMetasRef.current;
 	}
 
+	function delayedReconnect(accountId: string) {
+		const account = getAccount(accountId);
+		if (!account || account.reauthorize) {
+			return;
+		}
+
+		const attempts = (reconnectDelay.current.get(accountId) ?? 0) + 1;
+		reconnectDelay.current.set(accountId, attempts);
+		const delay = Math.min(500 * 2 ** (attempts - 1), 30000);
+
+		console.warn(`Reconnecting ${account.displayName} in ${delay / 1000}s`);
+
+		setTimeout(() => {
+			const account = getAccount(accountId);
+			if (!account || account.reauthorize) {
+				twitchWebsockets.current.delete(accountId);
+				return;
+			}
+
+			connectTwitchWebsocket(account.id);
+		}, delay);
+	}
+
 	async function connectTwitchWebsocket(
 		twitchReadAccountId: string,
 		reconnectUrl?: string,
+		oldWebsocket?: WebSocket,
 	) {
 		const account = getAccount(twitchReadAccountId);
 		if (!account) return;
@@ -57,7 +85,27 @@ export default function useTwitchWebsocket() {
 
 		twitchWebsockets.current.set(account.id, 'connecting');
 
-		await removeExistingEventSubs(account.id);
+		if (!reconnectUrl) {
+			try {
+				await removeExistingEventSubs(account.id);
+			} catch (error) {
+				console.error(
+					`Error removing existing event subscriptions for ${account.displayName}:`,
+					error,
+				);
+				if (isRejectedTokenError(error)) {
+					updateAccount({ ...account, reauthorize: true });
+					twitchWebsockets.current.delete(account.id);
+					return;
+				} else {
+					// GET /eventsub/subscriptions 404 means we have no subsscriptions to delete
+					if (!axios.isAxiosError(error) || error.response?.status !== 404) {
+						delayedReconnect(account.id);
+						return;
+					}
+				}
+			}
+		}
 
 		const websocket = new WebSocket(reconnectUrl ?? TWITCH_WEBSOCKET_URL);
 		twitchWebsockets.current.set(account.id, websocket);
@@ -85,6 +133,9 @@ export default function useTwitchWebsocket() {
 		const startConnectionLostTimer = () => {
 			const account = getAccount(twitchReadAccountId);
 			clearConnectionLostTimer();
+			if (twitchWebsockets.current.get(twitchReadAccountId) !== websocket) {
+				return; // don't start keepAlive on old websocket from reconnect
+			}
 
 			if (keepAliveTimeoutSeconds) {
 				connectionLostTimer = setTimeout(() => {
@@ -141,14 +192,18 @@ export default function useTwitchWebsocket() {
 						await twitchAuth.getValidTokens(account.id);
 					} catch (error) {
 						console.error(
-							'Twitch reauthorization needed for account:',
+							'Did not get valid tokens from Twitch for account:',
 							account.displayName,
 							'Error:',
 							error,
 						);
-						// unable to get valid tokens
-						// set account to need reauthorization
-						reauthorizationNeeded();
+
+						if (isRejectedTokenError(error)) {
+							reauthorizationNeeded();
+						} else {
+							websocket.close();
+							oldWebsocket?.close();
+						}
 						return;
 					}
 
@@ -158,6 +213,12 @@ export default function useTwitchWebsocket() {
 					keepAliveTimeoutSeconds = payload.session.keepalive_timeout_seconds;
 					startConnectionLostTimer();
 
+					if (oldWebsocket) {
+						oldWebsocket.close();
+						console.debug('Websocket reconnect request completed');
+						reconnectDelay.current.delete(account.id);
+						break; // Don't need to create subs from reconnect handoff
+					}
 					// create all eventsub subscriptions using sessionId
 					for (const params of createEventSubParamsList(account.serviceId)) {
 						// stop creating subscriptions if websocket is closed
@@ -176,10 +237,19 @@ export default function useTwitchWebsocket() {
 							await twitchApi.createEventSub(account, sessionId, params);
 						} catch (error) {
 							console.error(params.type, error);
-							reauthorizationNeeded();
+
+							if (isRejectedTokenError(error)) {
+								reauthorizationNeeded();
+							} else {
+								console.warn('Closing websocket to force a fresh connection');
+								websocket.close();
+							}
 							break;
 						}
 					}
+
+					reconnectDelay.current.delete(account.id);
+					console.debug('Websocket connect completed with subscriptions added');
 
 					break;
 				}
@@ -353,13 +423,16 @@ export default function useTwitchWebsocket() {
 				// https://dev.twitch.tv/docs/eventsub/handling-websocket-events/#reconnect-message
 				case 'session_reconnect': {
 					clearConnectionLostTimer();
-					disconnectTwitchWebsocket();
 
 					const { payload } =
 						twitchMessage as Twitch.WebsocketMessage.Reconnect;
 
 					// create new websocket with reconnect_url
-					connectTwitchWebsocket(account.id, payload.session.reconnect_url);
+					connectTwitchWebsocket(
+						account.id,
+						payload.session.reconnect_url,
+						websocket,
+					);
 
 					break;
 				}
@@ -391,6 +464,17 @@ export default function useTwitchWebsocket() {
 
 					break;
 				}
+			}
+		});
+
+		websocket.addEventListener('close', (event: CloseEvent) => {
+			if (twitchWebsockets.current.get(account.id) == websocket) {
+				console.warn(
+					`Current Twitch websocket for account ${account.displayName} closed:`,
+					event.reason,
+				);
+				clearConnectionLostTimer();
+				delayedReconnect(account.id);
 			}
 		});
 	}
