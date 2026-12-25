@@ -32,6 +32,15 @@ function accountScopes(type: Account['type']) {
 	}
 }
 
+export function isRejectedTokenError(error: unknown): boolean {
+	// Invalid tokens get a 401 response
+	// https://dev.twitch.tv/docs/authentication/refresh-tokens
+	if (!axios.isAxiosError(error)) {
+		return false;
+	}
+	return error.response?.status === 401;
+}
+
 // DCF = Device Code Grant Flow
 // https://dev.twitch.tv/docs/authentication/getting-tokens-oauth/#device-code-grant-flow
 
@@ -134,8 +143,10 @@ const twitchAuth = {
 					} catch (error) {
 						console.error(`Twitch Access Token could not be refreshed!`, error);
 
-						// access token likely revoked, delete the tokens
-						deleteTokens(accountId);
+						if (isRejectedTokenError(error)) {
+							console.warn(`Twitch 401 rejected token, deleting`);
+							deleteTokens(accountId);
+						}
 
 						throw error;
 					}

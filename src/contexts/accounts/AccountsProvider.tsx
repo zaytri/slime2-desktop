@@ -5,6 +5,7 @@ import {
 	loadAccounts,
 } from '@/helpers/json/accounts';
 import twitchApi from '@/helpers/services/twitch/twitchApi';
+import { isRejectedTokenError } from '@/helpers/services/twitch/twitchAuth';
 import { useEffect, useReducer } from 'react';
 import { AccountsContext } from './useAccounts';
 import {
@@ -59,18 +60,24 @@ export default function AccountsProvider({ children }: Props.WithChildren) {
 								image: user.profile_image_url,
 							});
 						}
-					} catch {
-						// unable to get user details
-						// delete tokens and set account to need reauthorization
-						updateAccount({
-							...account,
-							reauthorize: true,
-						});
-
-						try {
-							deleteTokens(account.id);
-						} catch (error) {
-							console.error(error);
+					} catch (error) {
+						console.error(
+							`Unable to update Twitch user ${account.displayName} details w/ Error:`,
+							error,
+						);
+						if (isRejectedTokenError(error)) {
+							console.warn(
+								'Twitch 401 rejected token, marking account for reauth',
+							);
+							updateAccount({
+								...account,
+								reauthorize: true,
+							});
+							try {
+								deleteTokens(account.id);
+							} catch (error) {
+								console.error(error);
+							}
 						}
 
 						return;
