@@ -100,7 +100,8 @@ export default function useTwitchWebsocket() {
 				} else {
 					// GET /eventsub/subscriptions 404 means we have no subsscriptions to delete
 					if (!axios.isAxiosError(error) || error.response?.status !== 404) {
-						return delayedReconnect(account.id);
+						delayedReconnect(account.id);
+						return;
 					}
 				}
 			}
